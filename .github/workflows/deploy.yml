@@ -1,0 +1,67 @@
+name: Deploy Old Version
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Git tag to deploy, for example v12-3d5d8ab"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    name: Deploy selected version
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Validate tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$TAG" ] || ! git check-ref-format "refs/tags/$TAG"; then
+            echo "Invalid Git tag: $TAG"
+            exit 1
+          fi
+
+          if ! git ls-remote --exit-code --tags \
+            "https://github.com/${GITHUB_REPOSITORY}.git" \
+            "refs/tags/$TAG" >/dev/null; then
+            echo "Tag does not exist: $TAG"
+            exit 1
+          fi
+
+      - name: Checkout selected tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Prepare old website version
+        env:
+          VERSION: ${{ inputs.tag }}
+        run: |
+          mkdir -p _site
+          cp part2/site/index.html _site/index.html
+          sed -i "s/__VERSION__/$VERSION/g" _site/index.html
+          echo "Deploying historical version: $VERSION"
+          grep 'id="version"' _site/index.html
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
