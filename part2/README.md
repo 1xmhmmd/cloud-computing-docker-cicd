@@ -82,3 +82,49 @@ python3 tools/concurrent_join.py \
 - `PORT`: Application container port.
 - `DATA_DIR`: Queue data directory inside the container.
 
+## PostgreSQL Bonus
+
+The project supports PostgreSQL as an alternative queue backend.
+
+### Architecture
+- PostgreSQL 16 for persistent queue storage.
+- Psycopg 3 as the database driver.
+- Connection pooling with a maximum of 20 connections per application replica.
+- Persistent Docker volume: `queue-postgres-data`.
+- Three application replicas behind Nginx.
+
+### Running PostgreSQL
+
+Configure database credentials in `.env` using `.env.example`.
+
+Run:
+
+```bash
+docker compose -f compose.yaml -f compose.postgres.yaml up --build -d --scale app=3
+
+
+```
+
+### Transaction Safety
+- Queue operations use database transactions.
+- `SELECT ... FOR UPDATE` serializes concurrent queue modifications.
+- PostgreSQL identity columns generate unique IDs.
+
+### Persistence
+PostgreSQL data survives container restarts through the named Docker volume.
+
+### Concurrent Testing
+
+Run:
+
+```bash
+python3 tools/concurrent_join.py --url http://localhost:8000 --count 200 --workers 200 --drain
+```
+
+Results:
+- 200 successful requests.
+- Zero duplicate tickets.
+- Zero missing tickets.
+- All 200 entries retrieved successfully.
+- Queue empty after testing.
+- Final result: `passed: true`.

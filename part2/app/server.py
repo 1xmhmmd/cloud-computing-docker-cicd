@@ -1,17 +1,53 @@
 """HTTP API for the lab queue."""
-# Rebuild verification for Docker Compose.
 
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from app.queue import join, take
+from app.queue import join as file_join
+from app.queue import take as file_take
 
 
-def serve(host: str, port: int, data_dir: str) -> None:
+
+def serve(
+    host: str,
+    port: int,
+    data_dir: str,
+    queue_backend: str | None = None,
+) -> None:
+    backend = queue_backend or os.environ.get("QUEUE_BACKEND", "file").lower()
+
+    if backend not in {"file", "postgres"}:
+        raise ValueError(f"Unsupported QUEUE_BACKEND: {backend}")
+
     queue_path = Path(data_dir) / "queue.txt"
     queue_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if backend == "postgres":
+        from app import queue_postgres
+
+        # Create tables before accepting requests.
+        queue_postgres.init_db()
+
+        def join_queue(name: str) -> int:
+            return queue_postgres.join(name)
+
+        def take_queue() -> str:
+            return queue_postgres.take()
+
+        def check_health() -> bool:
+            return queue_postgres.check_connection()
+
+    else:
+        def join_queue(name: str) -> int:
+            return file_join(queue_path, name)
+
+        def take_queue() -> str:
+            return file_take(queue_path)
+
+        def check_health() -> bool:
+            return True
 
     class QueueHandler(BaseHTTPRequestHandler):
 
@@ -25,7 +61,13 @@ def serve(host: str, port: int, data_dir: str) -> None:
 
         def do_GET(self) -> None:
             if self.path == "/health":
-                self.send_text(200, "ok")
+                try:
+                    if check_health():
+                        self.send_text(200, "ok")
+                    else:
+                        self.send_text(503, "database unavailable")
+                except Exception:
+                    self.send_text(503, "database unavailable")
             else:
                 self.send_text(404, "not found")
 
@@ -43,7 +85,7 @@ def serve(host: str, port: int, data_dir: str) -> None:
                     if not isinstance(name, str):
                         raise ValueError("Name must be a string")
 
-                    ticket = join(queue_path, name)
+                    ticket = join_queue(name)
                     self.send_text(200, str(ticket))
 
                 except (ValueError, json.JSONDecodeError):
@@ -51,7 +93,7 @@ def serve(host: str, port: int, data_dir: str) -> None:
 
             elif self.path == "/next":
                 try:
-                    name = take(queue_path)
+                    name = take_queue()
                     self.send_text(200, name)
                 except LookupError:
                     self.send_text(404, "empty")
@@ -59,14 +101,18 @@ def serve(host: str, port: int, data_dir: str) -> None:
             else:
                 self.send_text(404, "not found")
 
-    server = ThreadingHTTPServer((host, port), QueueHandler)
-    server.serve_forever()
+    class QueueHTTPServer(ThreadingHTTPServer):
+        request_queue_size = 256
+        daemon_threads = True
 
+    server = QueueHTTPServer((host, port), QueueHandler)
+    server.serve_forever()
 
 def main() -> None:
     port = int(os.environ.get("PORT", "8000"))
     data_dir = os.environ.get("DATA_DIR", "/data")
-    serve("0.0.0.0", port, data_dir)
+    backend = os.environ.get("QUEUE_BACKEND", "file")
+    serve("0.0.0.0", port, data_dir, backend)
 
 
 if __name__ == "__main__":

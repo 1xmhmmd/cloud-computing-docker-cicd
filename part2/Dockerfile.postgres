@@ -1,0 +1,16 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY requirements-postgres.txt .
+RUN pip install --no-cache-dir -r requirements-postgres.txt
+
+COPY app/ /app/app/
+
+ENV PORT=8000
+ENV DATA_DIR=/data
+ENV QUEUE_BACKEND=postgres
+
+EXPOSE 8000
+
+CMD ["python", "-m", "app.server"]
